@@ -1,0 +1,4 @@
+-- Compatibility for links that predate the rename to UI.lua.
+local source = game:HttpGet("https://raw.githubusercontent.com/tengeXPLOITS/d-to-p/main/UI.lua")
+local run = assert(loadstring(source, "=UI.lua"))
+return run()
