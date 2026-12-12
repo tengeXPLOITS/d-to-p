@@ -2,165 +2,28 @@ repeat task.wait() until game:IsLoaded()
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
+
 local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local PathfindingService = game:GetService("PathfindingService")
 local httprequest = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-local TweenService = game:GetService("TweenService")
 
-local COMMUNITY_ID = 36062881
+
+local function loadConfig()
+    local sibling = script and script.Parent and script.Parent:FindFirstChild("Config")
+    if sibling and sibling:IsA("ModuleScript") then return require(sibling) end
+    assert(readfile and loadstring, "Donate to Players requires Config.lua or a sibling Config ModuleScript")
+    local ok, source = pcall(readfile, "Config.lua")
+    assert(ok and type(source)=="string", "Missing Config.lua — install both files together")
+    return assert(loadstring(source, "=Config.lua"))()
+end
+local Config = loadConfig()
+assert(type(Config)=="table" and Config.spin and Config.defaults and Config.walk,
+    "Use the matching Donate to Players Config.lua")
+local COMMUNITY_ID = Config.communityId
 local UI_NAME = "DonateToPlayersUI"
-local UI_SOURCE_URL = "https://raw.githubusercontent.com/tengeXPLOITS/d-to-p/refs/heads/main/UI"
-
-local function getUIRoot()
-    return PlayerGui:FindFirstChild(UI_NAME)
-end
-
-local function parseNumberValue(value)
-    if value == nil then return nil end
-    local str = tostring(value)
-    str = string.gsub(str, "%s", "")
-    str = string.gsub(str, "[^%d%.%-]", "")
-    return tonumber(str)
-end
-
-local function ensureRaisedStat()
-    local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
-    if not leaderstats then
-        leaderstats = Instance.new("Folder")
-        leaderstats.Name = "leaderstats"
-        leaderstats.Parent = LocalPlayer
-    end
-    local raised = leaderstats:FindFirstChild("Raised")
-    if not raised then
-        raised = Instance.new("IntValue")
-        raised.Name = "Raised"
-        raised.Parent = leaderstats
-    end
-    return raised
-end
-
-local function findRaisedStat()
-    local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
-    if not leaderstats then
-        return ensureRaisedStat()
-    end
-
-    local function isRaiseStat(obj)
-        local rawName = tostring(obj and obj.Name or "")
-        local normalizedName = string.gsub(string.lower(rawName), "[^a-z]", "")
-        return obj and (obj:IsA("IntValue") or obj:IsA("NumberValue") or obj:IsA("StringValue")) and (
-            string.find(normalizedName, "ra", 1, true)
-            or string.find(normalizedName, "ro", 1, true)
-            or string.find(normalizedName, "don", 1, true)
-        )
-    end
-
-    for _, child in ipairs(leaderstats:GetChildren()) do
-        if isRaiseStat(child) then
-            return child
-        end
-    end
-
-    local found = nil
-    local function crawl(root)
-        for _, child in ipairs(root:GetChildren()) do
-            if isRaiseStat(child) then
-                found = child
-                return true
-            end
-            if crawl(child) then
-                return true
-            end
-        end
-        return false
-    end
-    crawl(LocalPlayer)
-    return found or ensureRaisedStat()
-end
-
-local function getCurrentRaisedValue()
-    local stat = findRaisedStat()
-    if not stat then return nil end
-    return parseNumberValue(stat.Value)
-end
-
-local function simulateDonation(amount)
-    local raised = ensureRaisedStat()
-    local current = parseNumberValue(raised.Value) or 0
-    local addAmount = math.max(1, math.floor(tonumber(amount) or 0))
-    raised.Value = current + addAmount
-    return raised.Value
-end
-
-local function getNearestDonorLabel()
-    local ok, donorInfo = pcall(function()
-        if type(getnearestplayerinfo) == "function" then
-            return getnearestplayerinfo()
-        elseif type(getNearestPlayerInfo) == "function" then
-            return getNearestPlayerInfo()
-        end
-        return nil
-    end)
-
-    if ok and donorInfo then
-        if type(donorInfo) == "table" then
-            return tostring(donorInfo.username or donorInfo.Name or donorInfo.name or donorInfo.UserName or LocalPlayer.Name)
-        end
-        return tostring(donorInfo)
-    end
-
-    return tostring(LocalPlayer.Name)
-end
-
-local function stopDonationPaths()
-    if donationThankYouThread then
-        pcall(function()
-            task.cancel(donationThankYouThread)
-        end)
-        donationThankYouThread = nil
-    end
-end
-
-local function performCrowdEmote(emoteName)
-    local emoteText = "/e " .. tostring(emoteName or "wave")
-    local textChatService = game:GetService("TextChatService")
-    if textChatService then
-        local textChannels = textChatService:FindFirstChild("TextChannels")
-        if textChannels then
-            for _, channel in ipairs(textChannels:GetChildren()) do
-                if channel:IsA("TextChannel") and type(channel.SendAsync) == "function" then
-                    local ok = pcall(function()
-                        channel:SendAsync(emoteText)
-                    end)
-                    if ok then
-                        return
-                    end
-                end
-            end
-        end
-
-        local defaultGeneral = textChatService:FindFirstChild("RBXGeneral")
-        if defaultGeneral and type(defaultGeneral.SendAsync) == "function" then
-            pcall(function()
-                defaultGeneral:SendAsync(emoteText)
-            end)
-            return
-        end
-    end
-
-    local chatEvents = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
-    local sayMessageRequest = chatEvents and chatEvents:FindFirstChild("SayMessageRequest")
-    if sayMessageRequest and sayMessageRequest:IsA("RemoteEvent") then
-        pcall(function()
-            sayMessageRequest:FireServer(emoteText, "All")
-        end)
-    end
-end
-
 local function getExecutionKey()
     return tostring(LocalPlayer.UserId) .. ":" .. tostring(game.JobId)
 end
@@ -172,16 +35,6 @@ local function normalizeWebhookUrl(value)
     url = string.gsub(url, "^%s+", "")
     url = string.gsub(url, "%s+$", "")
     return url
-end
-
-local function getActiveWebhookUrl()
-    if type(GLOBAL_ENV.DonateToPlayers_GetCurrentWebhookUrl) == "function" then
-        local value = GLOBAL_ENV.DonateToPlayers_GetCurrentWebhookUrl()
-        if value ~= nil then
-            return normalizeWebhookUrl(value)
-        end
-    end
-    return normalizeWebhookUrl(SETTINGS and SETTINGS.webhookUrl or "")
 end
 
 local function parsePreferredPlayerTarget(rawValue)
@@ -210,223 +63,6 @@ local function parsePreferredPlayerTarget(rawValue)
     end
 
     return { min = 0, max = 0 }
-end
-
-local function sendWebhookPayload(payload)
-    local webhookUrl = getActiveWebhookUrl()
-    if webhookUrl == "" then
-        return false, "No webhook URL"
-    end
-
-    local body = HttpService:JSONEncode(payload)
-    local ok, err = pcall(function()
-        if syn and syn.request then
-            syn.request({
-                Url = webhookUrl,
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = body,
-            })
-        elseif request then
-            request({
-                Url = webhookUrl,
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = body,
-            })
-        elseif httprequest then
-            httprequest({
-                Url = webhookUrl,
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = body,
-            })
-        elseif type(HttpService.PostAsync) == "function" then
-            HttpService:PostAsync(webhookUrl, body, Enum.HttpContentType.ApplicationJson)
-        else
-            error("No supported webhook request API")
-        end
-    end)
-
-    if ok then
-        return true, "Sent"
-    end
-
-    return false, tostring(err or "Unknown webhook error")
-end
-
-local function sendWebhookEvent(title, description, fields, options)
-    local webhookUrl = getActiveWebhookUrl()
-    if webhookUrl == "" then
-        return false, "No webhook URL"
-    end
-
-    local embed = {
-        title = title or "Notification",
-        description = description or "",
-        color = (options and options.color) or 65344,
-        fields = fields or {},
-        timestamp = DateTime.now():ToIsoDate(),
-    }
-    if options and options.author then
-        embed.author = options.author
-    end
-    if options and options.footer then
-        embed.footer = options.footer
-    end
-    if options and options.thumbnail then
-        embed.thumbnail = options.thumbnail
-    end
-
-    return sendWebhookPayload({ embeds = { embed } })
-end
-
-local function requestJsonEndpoint(url, method, body)
-    local requestFunc = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
-    if not requestFunc then
-        return nil
-    end
-
-    local payload = nil
-    if body ~= nil then
-        payload = {
-            Url = url,
-            Method = tostring(method or "GET"),
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = HttpService:JSONEncode(body),
-        }
-    else
-        payload = {
-            Url = url,
-            Method = tostring(method or "GET"),
-        }
-    end
-
-    local ok, response = pcall(function()
-        return requestFunc(payload)
-    end)
-    if not ok or not response or not response.Body then
-        return nil
-    end
-
-    local decodeOk, decoded = pcall(function()
-        return HttpService:JSONDecode(response.Body)
-    end)
-    if not decodeOk or not decoded then
-        return nil
-    end
-
-    return decoded
-end
-
-local function resolveGeoLocationLabel(userLat, userLon)
-    if type(userLat) ~= "number" or type(userLon) ~= "number" then
-        return "Unknown"
-    end
-
-    local gridLat = math.floor(userLat)
-    local gridLon = math.floor(userLon)
-    local geoUrl = "https://www.roblox.com/geolocation/" .. tostring(gridLat) .. ".json"
-    local geoData = requestJsonEndpoint(geoUrl, "GET")
-    if not geoData then
-        return "Unknown"
-    end
-
-    local locationInfo = geoData[tostring(gridLon)] or geoData[gridLon]
-    if not locationInfo then
-        return "Unknown"
-    end
-
-    local country = tostring(locationInfo.country or "Unknown")
-    local continent = tostring(locationInfo.continent or "Unknown")
-    local countryCode = tostring(locationInfo.code or "??")
-    if country == "Unknown" and continent ~= "Unknown" then
-        return continent
-    end
-    return country .. " (" .. countryCode .. ")"
-end
-
-local function getServerLocationLabel()
-    local teleportService = game:GetService("TeleportService")
-    if teleportService and type(teleportService.GetServerInfoForGameInstanceAsync) == "function" then
-        local ok, info = pcall(function()
-            return teleportService:GetServerInfoForGameInstanceAsync(game.JobId)
-        end)
-        if ok and info then
-            if type(info.serverLocation) == "string" and info.serverLocation ~= "" then
-                return tostring(info.serverLocation)
-            end
-            if type(info.region) == "string" and info.region ~= "" then
-                return tostring(info.region)
-            end
-            if type(info.location) == "string" and info.location ~= "" then
-                return tostring(info.location)
-            end
-        end
-    end
-
-    local placeId = tonumber(HOP_PLACE_ID or game.PlaceId) or game.PlaceId
-    local publicServers = requestJsonEndpoint(
-        "https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&excludeFullGames=true",
-        "GET"
-    )
-    if not publicServers or type(publicServers.data) ~= "table" then
-        return "Unknown"
-    end
-
-    local servers = publicServers.data or {}
-    for _, server in ipairs(servers) do
-        local serverId = server and server.id
-        if serverId then
-            local joinPayload = {
-                placeId = tonumber(placeId),
-                gameId = tostring(serverId),
-                gameJoinAttemptId = HttpService:GenerateGUID(false),
-            }
-
-            local joinInfo = requestJsonEndpoint(
-                "https://gamejoin.roblox.com/v2/join-game-instance",
-                "POST",
-                joinPayload
-            )
-            if joinInfo and joinInfo.joinScript and joinInfo.joinScript.SessionId then
-                local sessionIdStr = tostring(joinInfo.joinScript.SessionId)
-                if sessionIdStr and sessionIdStr ~= "" and not string.find(sessionIdStr, "http", 1, true) then
-                    local decodeOk, sessionInfo = pcall(function()
-                        return HttpService:JSONDecode(sessionIdStr)
-                    end)
-                    if decodeOk and sessionInfo and type(sessionInfo) == "table" then
-                        local lat = tonumber(sessionInfo.Latitude)
-                        local lon = tonumber(sessionInfo.Longitude)
-                        if lat and lon then
-                            return resolveGeoLocationLabel(lat, lon)
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    return "Unknown"
-end
-
-local function notifyScriptExecution()
-    local placeValue = tostring(HOP_PLACE_ID or game.PlaceId)
-    local playerCount = tonumber(Players.NumPlayers) or 0
-    local serverLocation = getServerLocationLabel()
-    local playerName = tostring(LocalPlayer.Name or "Unknown")
-    local description = "• Place ID: " .. placeValue .. "\n• Players in server: " .. tostring(playerCount) .. "\n• Server Location: " .. tostring(serverLocation) .. "\n• Join context: Donate UI executed for " .. playerName .. " in this server."
-    local nonBusyStatus = SETTINGS and SETTINGS.antiNonBusyServers and "enabled" or "disabled"
-    description = description .. "\n\nNon-busy hop is currently " .. nonBusyStatus .. "."
-
-    if playerCount < 13 then
-        description = description .. "\n\nThe user has teleported to a small server. Please wait for the advanced hopper to teleport you, or enable it if possible."
-    end
-
-    local color = (playerCount < 13) and 0xFF4D4D or 0x2ECC71
-    return sendWebhookEvent("Donate UI executed upon hop. server stats below.", description, {}, {
-        color = color,
-    })
 end
 
 local function IsInOkfeanCommunity()
@@ -458,7 +94,7 @@ print("✅ Okfean Community verified. Loading donation UI...")
 
 
 -- prevent duplicate UI instances and allow one run per player/session
-local existingUI = getUIRoot()
+local existingUI = PlayerGui:FindFirstChild(UI_NAME)
 local executionKey = getExecutionKey()
 if existingUI then
     if GLOBAL_ENV.DonateToPlayers_RanKey == executionKey then
@@ -468,70 +104,13 @@ if existingUI then
     warn("Donate UI debug: destroyed stale existing UI and rebuilding")
 end
 GLOBAL_ENV.DonateToPlayers_RanKey = executionKey
--- Keep the stable community place as the primary hop target so the button uses the same place that was already working.
-local HOP_PLACE_ID = 87177901578723
-
--- Settings (defaults)
-local SETTINGS = {
-    textUpdate = true,
-    dance = false,
-    selectedEmote = "Disabled",
-    textDelay = 30,
-    -- server hop settings
-    autoServerHop = false,
-    antiNonBusyServers = false,
-    serverStayDuration = "5m",
-    serverStayMinutes = 5,
-    serverPreferredPlayers = "0", -- 0 = disabled; exact player count or range to target
-    boothPosition = "Front",
-    webhookUrl = "",
-    boothText = "Any donation brightens my day! ❤️",
-    -- main
-    antiAfk = true,
-    autoWalkAndInteract = false,
-    signText = "saving up for a new skin, any amount helps!",
-}
-
-local SERVER_HOP_MIN_PLAYERS = 13
-local SERVER_HOP_FALLBACK_MIN_PLAYERS = 17
-local SERVER_HOP_FALLBACK_MAX_PLAYERS = 22
-
-local EMOTE_OPTIONS = {
-    { name = "Disabled", id = nil },
-    { name = "sturdy", id = "102571052202995" },
-    { name = "jumping wave", id = "10714378156" },
-    { name = "wake up call-ksi", id = "10714168145" },
-    { name = "twice the feels", id = "12874447851" },
-    { name = "louder", id = "10714385204" },
-    { name = "low cortisol", id = "77387643699357" },
-    { name = "zesty sturdy", id = "132104757386824" },
-    { name = "korean greeting", id = "138591721528570" },
-    { name = "block party", id = "10713988674" },
-}
-
--- persistence helpers
-local SETTINGS_FILE = "donatetoplayers_settings.json"
-local function saveSettings()
-    local ok, encoded = pcall(function() return HttpService:JSONEncode(SETTINGS) end)
-    if not ok then return end
-    if writefile then
-        pcall(writefile, SETTINGS_FILE, encoded)
-    end
-end
-
-local function loadSettings()
-    if isfile and isfile(SETTINGS_FILE) then
-        local ok, content = pcall(readfile, SETTINGS_FILE)
-        if ok and content then
-            local suc, obj = pcall(function() return HttpService:JSONDecode(content) end)
-            if suc and type(obj) == "table" then
-                for k,v in pairs(obj) do SETTINGS[k] = v end
-            end
-        end
-    end
-end
-
-loadSettings()
+local HOP_PLACE_ID = Config.HOP_PLACE_ID
+local SERVER_HOP_MIN_PLAYERS = Config.SERVER_HOP_MIN_PLAYERS
+local SERVER_HOP_FALLBACK_MIN_PLAYERS = Config.SERVER_HOP_FALLBACK_MIN_PLAYERS
+local SERVER_HOP_FALLBACK_MAX_PLAYERS = Config.SERVER_HOP_FALLBACK_MAX_PLAYERS
+local EMOTE_OPTIONS = Config.EMOTE_OPTIONS
+local SETTINGS = Config.load(HttpService)
+local function saveSettings() return Config.save(HttpService, SETTINGS) end
 if not SETTINGS.selectedEmote or type(SETTINGS.selectedEmote) ~= "string" or SETTINGS.selectedEmote == "" then
     SETTINGS.selectedEmote = EMOTE_OPTIONS[1].name
 end
@@ -609,132 +188,35 @@ end
 -- Build UI
 local screen = new(PlayerGui, "ScreenGui", {Name = UI_NAME, ResetOnSpawn=false, IgnoreGuiInset=true})
 
--- notification UI (bottom-right slide-in)
-local notif = new(screen, "Frame", {
-    Name = "Notification",
-    Size = UDim2.new(0, 300, 0, 64),
-    AnchorPoint = Vector2.new(1, 1),
-    Position = UDim2.new(1, 300, 1, -20), -- start off-screen to the right
-    BackgroundColor3 = Color3.fromRGB(12,12,12),
-    BorderSizePixel = 0,
-    Visible = true,
-})
-pcall(function() new(notif, "UICorner", {CornerRadius = UDim.new(0,6)}) end)
-local notifLabel = new(notif, "TextLabel", {Text = "", BackgroundTransparency = 1, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, Size = UDim2.new(1,-12,0,24), Position = UDim2.new(0,8,0,6), TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = true})
-local notifCountLabel = new(notif, "TextLabel", {Text = "", BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(255,80,80), Font = Enum.Font.Gotham, TextSize = 12, Size = UDim2.new(1,-12,0,20), Position = UDim2.new(0,8,0,34), TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center})
-local notifStroke = new(notif, "UIStroke", {Color = Color3.fromRGB(60,60,60), Thickness = 1, Transparency = 0.6})
-notif.Visible = false
-
+local accent = Color3.fromRGB(199,137,193)
+local ink = Color3.fromRGB(30,19,32)
+local muted = Color3.fromRGB(196,188,207)
+local surface = Color3.fromRGB(46,43,56)
+local function round(obj, radius)
+    new(obj,"UICorner",{CornerRadius=UDim.new(0,radius or 8)})
+    return obj
+end
+local toast = round(new(screen,"TextLabel",{
+    Visible=false, ZIndex=30, AnchorPoint=Vector2.new(1,1),
+    Position=UDim2.new(1,-12,1,-12), Size=UDim2.new(0,280,0,68),
+    BackgroundColor3=surface, TextColor3=Color3.new(1,1,1),
+    TextWrapped=true, Font=Enum.Font.BuilderSansMedium, TextSize=15
+}))
+new(toast,"UIStroke",{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Color=accent})
+local serial = 0
 local function showNotification(text)
-    pcall(function()
-        notifLabel.Text = text
-        notif.Visible = true
-        local onScreenPos = UDim2.new(1, -10, 1, -20)
-        local offScreenPos = UDim2.new(1, 300, 1, -20)
-        local tweenIn = TweenService:Create(notif, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = onScreenPos})
-        local tweenOut = TweenService:Create(notif, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = offScreenPos})
-        tweenIn:Play()
-        tweenIn.Completed:Wait()
-        task.spawn(function()
-            task.wait(8)
-            tweenOut:Play()
-            tweenOut.Completed:Wait()
-            notif.Visible = false
-        end)
-    end)
+    serial = serial + 1
+    local id = serial
+    toast.Text, toast.Visible = text, true
+    task.delay(5,function() if serial == id then toast.Visible=false end end)
 end
-showNotification("✅ Okfean Community verified — Donate UI loaded")
-
-local function showFirstTimeDisclaimer()
-    if GLOBAL_ENV.DonateToPlayers_HasSeenDisclaimer then
-        return
-    end
-    GLOBAL_ENV.DonateToPlayers_HasSeenDisclaimer = true
-
-    local disclaimer = new(screen, "Frame", {
-        Name = "DisclaimerOverlay",
-        Size = UDim2.new(1, 0, 1, 0),
-        BackgroundColor3 = Color3.fromRGB(6, 6, 9),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ZIndex = 200,
-    })
-    pcall(function() new(disclaimer, "UICorner", {CornerRadius = UDim.new(0, 10)}) end)
-
-    local content = new(disclaimer, "Frame", {
-        Name = "DisclaimerContent",
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(0.5, 0, 0.5, 0),
-        Size = UDim2.new(0.72, 0, 0.62, 0),
-        BackgroundColor3 = Color3.fromRGB(20, 20, 24),
-        BorderSizePixel = 0,
-        BackgroundTransparency = 0.18,
-        ZIndex = 201,
-    })
-    pcall(function() new(content, "UICorner", {CornerRadius = UDim.new(0, 10)}) end)
-    pcall(function() new(content, "UIStroke", {Color = Color3.fromRGB(95, 95, 95), Thickness = 1, Transparency = 0.45}) end)
-
-    local label = new(content, "TextLabel", {
-        Name = "DisclaimerText",
-        Size = UDim2.new(1, -24, 1, -24),
-        Position = UDim2.new(0, 12, 0, 12),
-        BackgroundTransparency = 1,
-        Text = "FROM DEVELOPER\n\nI highly recommend you use a VPN when using this script. A VPN can protect the accounts you value and prevent them from facing an enforcement ban if one is placed on this account (LOW CHANCE OF HAPPENING). Proton VPN is a suitable VPN for farming. Stay safe!",
-        TextColor3 = Color3.new(1, 1, 1),
-        Font = Enum.Font.GothamBold,
-        TextSize = 20,
-        TextWrapped = true,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        RichText = false,
-        ZIndex = 202,
-    })
-
-    local fadeIn = TweenService:Create(disclaimer, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.18})
-    fadeIn:Play()
-
-    task.delay(10, function()
-        if disclaimer and disclaimer.Parent then
-            local fadeOut = TweenService:Create(disclaimer, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {BackgroundTransparency = 1})
-            fadeOut:Play()
-            fadeOut.Completed:Wait()
-            pcall(function() disclaimer:Destroy() end)
-        end
-    end)
-end
-
-if isfile and not isfile(SETTINGS_FILE) then
-    showFirstTimeDisclaimer()
-end
-
-local function cleanupBenchModels()
-    for _, instance in ipairs(workspace:GetDescendants()) do
-        if instance:IsA("Model") and string.lower(instance.Name or "") == "bench" then
-            pcall(function() instance:Destroy() end)
-        end
-    end
-end
-cleanupBenchModels()
-
-task.spawn(function()
-    task.wait(1)
-    pcall(function()
-        notifyScriptExecution()
-    end)
-    pcall(function()
-        if type(fireBoothTextEvent) == "function" then
-            fireBoothTextEvent(SETTINGS and SETTINGS.boothText or "Any donation brightens my day! ❤️")
-        end
-    end)
-end)
-
 -- Window as plain Frame (no squiggle image)
 local window = new(screen, "Frame", {
     Name = "Window",
     AnchorPoint = Vector2.new(0.5,0.5),
     Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = UDim2.new(0.36, 0, 0.56, 0),
-    BackgroundColor3 = Color3.fromRGB(12,12,12),
+    Size = UDim2.new(0,Config.window.width,0,Config.window.height),
+    BackgroundColor3 = Color3.fromRGB(23,21,30),
     BorderSizePixel = 0,
 })
 -- rounded corners for main window
@@ -743,30 +225,30 @@ pcall(function() new(window, "UICorner", {CornerRadius = UDim.new(0,8)}) end)
 -- Title bar used for drag
 local titleBar = new(window, "Frame", {
     Name = "TitleBar",
-    Size = UDim2.new(1,0,0,36),
-    BackgroundColor3 = Color3.fromRGB(74, 74, 74),
+    Size = UDim2.new(1,0,0,62),
+    BackgroundColor3 = Color3.fromRGB(32,29,41),
 })
 pcall(function() new(titleBar, "UICorner", {CornerRadius = UDim.new(0, 8)}) end)
 local title = new(titleBar, "TextLabel", {
-    Text = "Donar a los jugadores",
+    Text = "Donate to Players",
     TextColor3 = Color3.new(1,1,1),
     BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
-    TextSize = 18,
-    Position = UDim2.new(0, 12, 0, 2),
-    Size = UDim2.new(1, -24, 0, 18),
+    Font = Enum.Font.BuilderSansBold,
+    TextSize = 21,
+    Position = UDim2.new(0, 18, 0, 9),
+    Size = UDim2.new(1, -36, 0, 24),
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Center,
     TextWrapped = false,
 })
 local subtitle = new(titleBar, "TextLabel", {
-    Text = "all dono games dead LOL",
+    Text = "Booth settings",
     BackgroundTransparency = 1,
-    TextColor3 = Color3.new(1, 1, 1),
-    Font = Enum.Font.GothamBold,
+    TextColor3 = accent,
+    Font = Enum.Font.BuilderSansBold,
     TextSize = 13,
-    Position = UDim2.new(0, 12, 0, 18),
-    Size = UDim2.new(1, -24, 0, 14),
+    Position = UDim2.new(0, 18, 0, 36),
+    Size = UDim2.new(1, -36, 0, 18),
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top,
 })
@@ -774,9 +256,9 @@ local subtitle = new(titleBar, "TextLabel", {
 -- Tab buttons
 local tabBar = new(window, "Frame", {
     Name = "TabBar",
-    Position = UDim2.new(0,8,0,56),
-    Size = UDim2.new(1,-16,0,40),
-    BackgroundColor3 = Color3.fromRGB(24,24,24),
+    Position = UDim2.new(0,12,0,70),
+    Size = UDim2.new(1,-24,0,44),
+    BackgroundColor3 = Color3.fromRGB(32,29,41),
     BorderSizePixel = 0,
 })
 pcall(function() new(tabBar, "UICorner", {CornerRadius = UDim.new(0,6)}) end)
@@ -801,12 +283,12 @@ tabLayout.Padding = UDim.new(0,6)
 local function makeTabButton(name, parent)
     local btn = new(parent, "TextButton", {
         Text = name,
-        BackgroundColor3 = Color3.fromRGB(40,40,40),
+        BackgroundColor3 = Color3.fromRGB(46,43,56),
         TextColor3 = Color3.new(1,1,1),
-        Size = UDim2.new(0, 78, 1, -2),
+        Size = UDim2.new(0.25, -5, 1, 0),
         AutoButtonColor = false,
-        Font = Enum.Font.Gotham,
-        TextSize = 12,
+        Font = Enum.Font.BuilderSansMedium,
+        TextSize = 14,
     })
     pcall(function() new(btn, "UICorner", {CornerRadius = UDim.new(0,5)}) end)
     return btn
@@ -817,12 +299,11 @@ tabs.booth = makeTabButton("Booth", tabRow)
 tabs.main = makeTabButton("Main", tabRow)
 tabs.server = makeTabButton("Server", tabRow)
 tabs.webhook = makeTabButton("Webhook", tabRow)
-
 -- Content area
 local content = new(window, "Frame", {
     Name = "Content",
-    Position = UDim2.new(0,8,0,108),
-    Size = UDim2.new(1,-16,1,-100),
+    Position = UDim2.new(0,12,0,120),
+    Size = UDim2.new(1,-24,1,-132),
     BackgroundTransparency = 1,
 })
 
@@ -832,8 +313,8 @@ local function makeContentFrame(name)
         Size = UDim2.new(1,0,1,0),
         BackgroundTransparency = 1,
         CanvasSize = UDim2.new(0,0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 8,
+        ScrollBarImageColor3 = accent,
+        ScrollBarThickness = 4,
         ClipsDescendants = true,
         Visible = false,
     })
@@ -845,7 +326,7 @@ local function makeContentFrame(name)
     })
     local layout = new(f, "UIListLayout", {})
     layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Padding = UDim.new(0,8)
+    layout.Padding = UDim.new(0,10)
     layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
     -- auto-adjust canvas size when content changes
     local function updateCanvas()
@@ -872,8 +353,8 @@ local function addLabel(parent, text)
         Text=text,
         BackgroundTransparency=1,
         TextColor3=Color3.new(1,1,1),
-        Font=Enum.Font.Gotham,
-        TextSize=14,
+        Font=Enum.Font.BuilderSansMedium,
+        TextSize=16, AutomaticSize=Enum.AutomaticSize.Y, LineHeight=1.12,
         Size=UDim2.new(0.95,0,0,24),
         TextWrapped=true,
         TextXAlignment=Enum.TextXAlignment.Left,
@@ -881,83 +362,65 @@ local function addLabel(parent, text)
     })
 end
 
-local function addButton(parent, text, cb)
-    local btn = new(parent, "TextButton", {Text = text, Size = UDim2.new(0.9,0,0,34), BackgroundColor3=Color3.fromRGB(74,74,74), TextColor3=Color3.new(1,1,1), Font=Enum.Font.Gotham, TextSize=14})
-    btn.AutoButtonColor = true
-    pcall(function() new(btn, "UICorner", {CornerRadius = UDim.new(0,6)}) end)
-    btn.MouseButton1Click:Connect(function() pcall(cb) end)
+
+local function addButton(parent,text,cb)
+    local btn=round(new(parent,"TextButton",{
+        Text=text, Size=UDim2.new(0.95,0,0,40), BackgroundColor3=accent,
+        TextColor3=ink, Font=Enum.Font.BuilderSansBold, TextSize=15
+    }))
+    btn.Activated:Connect(cb)
     return btn
 end
-
-local function addTextBox(parent, placeholder, onEnter)
-    local box = new(parent, "TextBox", {Text = "", PlaceholderText = placeholder, Size = UDim2.new(0.9,0,0,30), BackgroundColor3=Color3.fromRGB(36,36,36), TextColor3=Color3.fromRGB(220,220,220), Font=Enum.Font.Gotham, TextSize=14})
-    box.FocusLost:Connect(function()
-        pcall(function() onEnter(box.Text) end)
-    end)
+local function padInput(box)
+    new(box,"UIPadding",{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12),
+        PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,8)})
+end
+local function addTextBox(parent,placeholder,onEnter)
+    local box=round(new(parent,"TextBox",{
+        Text="", PlaceholderText=placeholder, PlaceholderColor3=muted,
+        Size=UDim2.new(0.95,0,0,42), ClearTextOnFocus=false, ClipsDescendants=true,
+        BackgroundColor3=surface, TextColor3=Color3.new(1,1,1),
+        Font=Enum.Font.BuilderSans, TextSize=15, TextXAlignment=Enum.TextXAlignment.Left
+    }))
+    padInput(box)
+    box.FocusLost:Connect(function() onEnter(box.Text) end)
     return box
 end
-
--- labeled toggle: returns toggle object with Set(bool)
-local function addToggle(parent, labelText, initial, callback)
-    local container = new(parent, "Frame", {Size = UDim2.new(0.9,0,0,34), BackgroundTransparency = 1})
-    local lbl = new(container, "TextLabel", {Text = labelText, BackgroundTransparency = 1, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, Position = UDim2.new(0,0,0,2), Size = UDim2.new(0.8,0,1,0), TextXAlignment = Enum.TextXAlignment.Left})
-    local box = new(container, "TextButton", {Text = initial and "✓" or "", BackgroundColor3 = Color3.fromRGB(78,78,78), TextColor3 = Color3.new(1,1,1), Size = UDim2.new(0,28,0,28), Position = UDim2.new(1,-28,0,3), AutoButtonColor = true, Font = Enum.Font.Gotham, TextSize = 18})
-    local toggled = initial
-    box.MouseButton1Click:Connect(function()
-        toggled = not toggled
-        box.Text = toggled and "✓" or ""
-        pcall(callback, toggled)
+local function addToggle(parent,label,initial,callback)
+    local row=round(new(parent,"TextButton",{
+        Text="", Size=UDim2.new(0.95,0,0,46), BackgroundColor3=surface
+    }))
+    new(row,"TextLabel",{Text=label,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,
+        Position=UDim2.fromOffset(12,0),Size=UDim2.new(1,-82,1,0),BackgroundTransparency=1,
+        TextColor3=Color3.new(1,1,1),Font=Enum.Font.BuilderSansMedium,TextSize=15})
+    local badge=round(new(row,"TextLabel",{Size=UDim2.fromOffset(48,26),
+        Position=UDim2.new(1,-59,0.5,-13),Font=Enum.Font.BuilderSansBold,TextSize=13}),13)
+    local enabled=initial
+    local function paint()
+        badge.Text=enabled and "ON" or "OFF"
+        badge.BackgroundColor3=enabled and accent or Color3.fromRGB(66,62,78)
+        badge.TextColor3=enabled and ink or muted
+    end
+    paint()
+    row.Activated:Connect(function()
+        enabled=not enabled
+        paint()
+        callback(enabled)
     end)
-    local obj = {}
-    function obj:Set(b)
-        toggled = b and true or false
-        box.Text = toggled and "✓" or ""
-        pcall(callback, toggled)
-    end
-    return obj, container
+    return row
 end
-
--- radio group for choosing one of several options
-local function addRadioGroup(parent, options, initial, callback)
-    local container = new(parent, "Frame", {Size = UDim2.new(0.9,0,0,40), BackgroundTransparency = 1})
-    local layout = new(container, "UIListLayout", {})
-    layout.FillDirection = Enum.FillDirection.Horizontal
-    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Padding = UDim.new(0,8)
-    local buttons = {}
-    local selected = initial
-    for i, opt in ipairs(options) do
-        local btn = new(container, "TextButton", {Text = opt, Size = UDim2.new(0, 80, 0, 32), BackgroundColor3 = Color3.fromRGB(60,60,60), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14})
-        btn.AutoButtonColor = true
-        buttons[opt] = btn
-        btn.MouseButton1Click:Connect(function()
-            selected = opt
-            for k, b in pairs(buttons) do
-                b.BackgroundColor3 = (k == selected) and Color3.fromRGB(82,82,82) or Color3.fromRGB(60,60,60)
-            end
-            pcall(callback, selected)
-        end)
-    end
-    -- initialize visuals
-    for k, b in pairs(buttons) do
-        b.BackgroundColor3 = (k == initial) and Color3.fromRGB(82,82,82) or Color3.fromRGB(60,60,60)
-    end
-    return function() return selected end, container
-end
-
 local function addDropdown(parent, labelText, options, initial, callback)
     local collapsedHeight = 42
     local expandedHeight = collapsedHeight + (#options * 32)
     local container = new(parent, "Frame", {Size = UDim2.new(0.95,0,0,collapsedHeight), BackgroundTransparency = 1})
-    local label = new(container, "TextLabel", {Text = labelText, BackgroundTransparency = 1, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, Position = UDim2.new(0,0,0,0), Size = UDim2.new(0.2,0,0,1), TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center})
+    local label = new(container, "TextLabel", {Text = labelText, BackgroundTransparency = 1, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.BuilderSans, TextSize = 14, Position = UDim2.new(0,0,0,0), Size = UDim2.new(0.25,0,1,0), TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center})
     local selected = initial or options[1]
-    local button = new(container, "TextButton", {Text = selected, Size = UDim2.new(0.75,0,0,38), Position = UDim2.new(0.25,0,0,2), BackgroundColor3 = Color3.fromRGB(78,78,78), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, AutoButtonColor = true})
+    local button = new(container, "TextButton", {Text = selected, Size = UDim2.new(0.75,0,0,38), Position = UDim2.new(0.25,0,0,2), BackgroundColor3 = Color3.fromRGB(78,78,78), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.BuilderSans, TextSize = 14, AutoButtonColor = true})
     local optionFrame = new(container, "Frame", {Position = UDim2.new(0,0,0,collapsedHeight), Size = UDim2.new(1,0,0,0), BackgroundColor3 = Color3.fromRGB(24,24,24), BorderSizePixel = 0, ClipsDescendants = true})
     local optionLayout = new(optionFrame, "UIListLayout", {Padding = UDim.new(0,2), FillDirection = Enum.FillDirection.Vertical, SortOrder = Enum.SortOrder.LayoutOrder})
     local expanded = false
     for _, option in ipairs(options) do
-        local optBtn = new(optionFrame, "TextButton", {Text = option, Size = UDim2.new(1,0,0,30), BackgroundColor3 = Color3.fromRGB(40,40,40), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, AutoButtonColor = true})
+        local optBtn = new(optionFrame, "TextButton", {Text = option, Size = UDim2.new(1,0,0,30), BackgroundColor3 = Color3.fromRGB(40,40,40), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.BuilderSans, TextSize = 14, AutoButtonColor = true})
         optBtn.MouseButton1Click:Connect(function()
             selected = option
             button.Text = option
@@ -989,13 +452,13 @@ boothInfoLabel.TextYAlignment = Enum.TextYAlignment.Top
 
 addLabel(frames.Booth, "Booth Text Editor")
 local boothTextBox = new(frames.Booth, "TextBox", {
-    Text = tostring(SETTINGS.boothText or "Any donation brightens my day! ❤️"),
+    Text = tostring(SETTINGS.boothText or Config.defaults.boothText),
     PlaceholderText = "Type booth text here...",
     Size = UDim2.new(0.95, 0, 0, 140),
-    BackgroundColor3 = Color3.fromRGB(36, 36, 36),
+    BackgroundColor3 = Color3.fromRGB(46, 43, 56),
     TextColor3 = Color3.fromRGB(220, 220, 220),
     TextSize = 14,
-    Font = Enum.Font.Gotham,
+    Font = Enum.Font.BuilderSans,
     MultiLine = true,
     TextWrapped = true,
     ClearTextOnFocus = false,
@@ -1003,6 +466,7 @@ local boothTextBox = new(frames.Booth, "TextBox", {
     TextYAlignment = Enum.TextYAlignment.Top,
     TextEditable = true,
 })
+padInput(boothTextBox)
 pcall(function() new(boothTextBox, "UICorner", {CornerRadius = UDim.new(0, 8)}) end)
 pcall(function() new(boothTextBox, "UIStroke", {Color = Color3.fromRGB(80, 80, 80), Thickness = 1, Transparency = 0.35}) end)
 
@@ -1011,8 +475,8 @@ local boothTextLineBreakBtn = addButton(frames.Booth, "New Line", function()
     boothTextBox.Text = current .. "\n"
     pcall(function() boothTextBox:CaptureFocus() end)
 end)
-boothTextLineBreakBtn.Size = UDim2.new(0.95, 0, 0, 32)
-boothTextLineBreakBtn.TextSize = 13
+
+
 
 local boothTextSaveBtn = addButton(frames.Booth, "Save Text", function()
     local payload = boothTextBox.Text or ""
@@ -1030,8 +494,8 @@ local boothTextSaveBtn = addButton(frames.Booth, "Save Text", function()
     end)
     showNotification("Booth text saved")
 end)
-boothTextSaveBtn.Size = UDim2.new(0.95, 0, 0, 32)
-boothTextSaveBtn.TextSize = 13
+
+
 
 local boothTextSyncing = false
 local function fireBoothTextEvent(text)
@@ -1412,68 +876,31 @@ local function claimFirstAvailable()
     return false
 end
 
--- Auto-run claim once UI loads (script already claims automatically)
-task.spawn(function()
-    task.wait(1.5)
-    pcall(claimFirstAvailable)
+
+local claiming=true
+task.delay(1.5,function()
+    local ok, claimed = pcall(claimFirstAvailable)
+    claiming=false
+    if ok and claimed then fireBoothTextEvent(SETTINGS.boothText) end
 end)
 
--- Queue-on-teleport helper for provided UI loadstring
 local function queueLoadOnTeleport()
-    if GLOBAL_ENV.DonateToPlayers_QueuedTeleport then
-        return
-    end
-
-    local settingsJson = "{}"
-    pcall(function()
-        settingsJson = HttpService:JSONEncode(SETTINGS or {})
-    end)
-
-    local code = string.format([[
-        repeat task.wait() until game:IsLoaded()
-        -- restore settings file so newly loaded UI picks up user preferences
-        pcall(function()
-            if writefile then
-                pcall(function()
-                    writefile(%q, %q)
-                end)
-            end
-        end)
-
-        local ok, err = pcall(function()
-            local Players = game:GetService("Players")
-            local LocalPlayer = Players.LocalPlayer
-            local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-            local UI_NAME = "DonateToPlayersUI"
-            if PlayerGui:FindFirstChild(UI_NAME) then
-                return
-            end
-            loadstring(game:HttpGet(%q))()
-        end)
-        if not ok then
-            warn(err)
-        end
-    ]], SETTINGS_FILE, settingsJson, UI_SOURCE_URL)
-
-    local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
-    if q then
-        pcall(q, code)
-        GLOBAL_ENV.DonateToPlayers_QueuedTeleport = true
-        warn("Queued UI loadstring on teleport and included settings")
-    else
-        warn("queue_on_teleport not available in this executor")
+    local queue = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+    if queue and not GLOBAL_ENV.DonateToPlayers_QueuedTeleport and isfile and isfile("UI.lua") and isfile("Config.lua") then
+        GLOBAL_ENV.DonateToPlayers_QueuedTeleport = pcall(queue, 'assert(loadstring(readfile("UI.lua")))()')
     end
 end
-
--- expose helper on global for manual use
-GLOBAL_ENV.DonateToPlayers_QueueOnTeleport = queueLoadOnTeleport
-
--- Tab switching
 local function selectTab(name)
-    for k,v in pairs(frames) do v.Visible = false end
-    frames[name].Visible = true
+    for k,page in pairs(frames) do
+        local active=k==name
+        page.Visible=active
+        local button=tabs[string.lower(k)]
+        button.BackgroundColor3=active and accent or surface
+        button.TextColor3=active and ink or muted
+    end
+    subtitle.Text=name.." settings"
 end
-
+selectTab("Booth")
 tabs.booth.MouseButton1Click:Connect(function() selectTab("Booth") end)
 tabs.main.MouseButton1Click:Connect(function() selectTab("Main") end)
 tabs.server.MouseButton1Click:Connect(function() selectTab("Server") end)
@@ -1502,51 +929,99 @@ local function setAntiAfk(enabled)
     end
     pcall(saveSettings)
 end
-setAntiAfk(true)
+setAntiAfk(SETTINGS.antiAfk)
 
-local autoWalkToggle, _ = addToggle(frames.Main, "walk and interact w ppl (BETA)", SETTINGS.autoWalkAndInteract, function(b)
-    SETTINGS.autoWalkAndInteract = b and true or false
-    pcall(saveSettings)
-    if SETTINGS.autoWalkAndInteract then
-        signTextFired = false
-        local signTool = equipSignTool()
-        if signTool then
-            fireSignTextUpdate()
-            scheduleBoothPatrolStart(20)
-        end
-    else
-        signTextFired = false
-        cancelBoothPatrolStart()
-        stopBoothPatrol()
-        local signTool = getSignToolFromBackpack()
-        local char = LocalPlayer.Character
-        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-        if humanoid then
-            pcall(function() humanoid:UnequipTools() end)
-        end
-        if signTool and LocalPlayer.Backpack and signTool.Parent ~= LocalPlayer.Backpack then
-            signTool.Parent = LocalPlayer.Backpack
-        end
-    end
+
+local walkStatus=addLabel(frames.Main,"Walk and interact")
+walkStatus.TextSize=14
+walkStatus.TextColor3=muted
+local setWalking
+addToggle(frames.Main,"Walk and interact with players",SETTINGS.autoWalkAndInteract,function(value)
+    SETTINGS.autoWalkAndInteract=value
+    saveSettings()
+    setWalking(value)
 end)
-autoWalkToggle:Set(SETTINGS.autoWalkAndInteract)
-
-local autoWalkHint = addLabel(frames.Main, "If you want the feature to work, rejoin with it set as enabled, or server hop!")
-autoWalkHint.TextSize = 12
-autoWalkHint.TextColor3 = Color3.fromRGB(180, 180, 180)
-autoWalkHint.Size = UDim2.new(0.95, 0, 0, 34)
-autoWalkHint.TextWrapped = true
-autoWalkHint.TextYAlignment = Enum.TextYAlignment.Top
+-- PW donation spin. Accumulate the target speed across character replacements.
+local increaseSpin
+do
+    local spin = Config.spin
+    local speed, motor = 0, nil
+    local hint = addLabel(frames.Main,"")
+    hint.TextSize, hint.TextColor3 = 14, muted
+    local function detach()
+        if motor then motor:Destroy() motor=nil end
+    end
+    local function apply()
+        local char = LocalPlayer.Character
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso"))
+        if motor and (not root or motor.Parent ~= root or not SETTINGS.spinSet) then detach() end
+        if not SETTINGS.spinSet then
+            hint.Text = "Donation spin is off"
+            return
+        end
+        hint.Text = ("Spin  ·  %.2f rad/s  ·  +%.3g per R$"):format(speed, SETTINGS.spinSpeedMultiplier / spin.divisor)
+        if not root then return end
+        if not motor then
+            motor = Instance.new("BodyAngularVelocity")
+            motor.Name = "Spin"
+            motor.MaxTorque = Vector3.new(0,math.huge,0)
+        end
+        motor.AngularVelocity = Vector3.new(0,speed,0)
+        motor.Parent = root
+    end
+    local function reset()
+        speed = SETTINGS.spinSet and spin.baseSpeed * SETTINGS.spinSpeedMultiplier or 0
+        apply()
+    end
+    increaseSpin = function(amount)
+        if not SETTINGS.spinSet or amount <= 0 then return end
+        speed = speed + (amount / spin.divisor) * SETTINGS.spinSpeedMultiplier
+        apply()
+    end
+    addToggle(frames.Main,"Spin on donation",SETTINGS.spinSet,function(enabled)
+        SETTINGS.spinSet = enabled
+        reset()
+        saveSettings()
+    end)
+    addLabel(frames.Main,"Spin speed multiplier")
+    local box
+    box = addTextBox(frames.Main,"Positive number",function(text)
+        local value = tonumber(text)
+        if value and value > 0 and value < math.huge then
+            if value ~= SETTINGS.spinSpeedMultiplier then
+                SETTINGS.spinSpeedMultiplier = value
+                reset()
+                saveSettings()
+            end
+        else
+            showNotification("Enter a positive spin multiplier")
+        end
+        box.Text = tostring(SETTINGS.spinSpeedMultiplier)
+    end)
+    box.Text = tostring(SETTINGS.spinSpeedMultiplier)
+    addButton(frames.Main,"Reset spin speed",reset)
+    local added = LocalPlayer.CharacterAdded:Connect(function(char)
+        char:WaitForChild("HumanoidRootPart",10)
+        if screen.Parent and char == LocalPlayer.Character then apply() end
+    end)
+    local removing = LocalPlayer.CharacterRemoving:Connect(detach)
+    screen.Destroying:Connect(function()
+        added:Disconnect()
+        removing:Disconnect()
+        detach()
+    end)
+    reset()
+end
 
 addLabel(frames.Main, "Sign text")
 local signTextBox = addTextBox(frames.Main, "Type sign text here...", function(v)
     SETTINGS.signText = tostring(v or "")
     if SETTINGS.signText == "" then
-        SETTINGS.signText = "saving up for a new skin, any amount helps!"
+        SETTINGS.signText = Config.defaults.signText
     end
     pcall(saveSettings)
 end)
-signTextBox.Text = tostring(SETTINGS.signText or "saving up for a new skin, any amount helps!")
+signTextBox.Text = tostring(SETTINGS.signText or Config.defaults.signText)
 
 local function getSignToolFromBackpack()
     local backpack = LocalPlayer:FindFirstChild("Backpack")
@@ -1607,7 +1082,7 @@ local function fireSignTextUpdate(force)
         return
     end
 
-    local payload = tostring(SETTINGS.signText or "saving up for a new skin, any amount helps!")
+    local payload = tostring(SETTINGS.signText or Config.defaults.signText)
     pcall(function()
         signEvent:FireServer(payload)
     end)
@@ -1617,7 +1092,7 @@ end
 local saveSignTextBtn = addButton(frames.Main, "Save Sign Text", function()
     local text = tostring(signTextBox.Text or "")
     if text == "" then
-        text = "saving up for a new skin, any amount helps!"
+        text = Config.defaults.signText
     end
     SETTINGS.signText = text
     pcall(saveSettings)
@@ -1626,399 +1101,136 @@ local saveSignTextBtn = addButton(frames.Main, "Save Sign Text", function()
     fireSignTextUpdate(true)
     showNotification("Sign text saved")
 end)
-saveSignTextBtn.Size = UDim2.new(0.95, 0, 0, 32)
-saveSignTextBtn.TextSize = 13
 
-local boothPatrolThread = nil
-local boothPatrolRunning = false
-local boothPatrolStartThread = nil
 
-local function getOwnedBoothModel()
-    local stands = workspace:FindFirstChild("Stands")
-    if not stands then
-        return nil
+
+
+do
+    local tuning = Config.walk
+    local visited, generation, moving = {}, 0, nil
+    local function rig(player)
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health>0 then return char:FindFirstChild("HumanoidRootPart"), hum end
     end
-
-    for _, model in ipairs(stands:GetChildren()) do
-        if model:IsA("Model") and model.Name == "Basic Booth" then
-            local usernameVal = model:FindFirstChild("Username") or model:FindFirstChild("username")
-            if usernameVal and usernameVal:IsA("StringValue") then
-                local ownerName = tostring(usernameVal.Value or "")
-                if string.lower(ownerName) == string.lower(LocalPlayer.Name) then
-                    return model
+    local function nearest(root)
+        local chosen,best=nil,tuning.radius
+        for _,player in ipairs(Players:GetPlayers()) do
+            if player~=LocalPlayer and (visited[player.UserId] or 0)<=os.clock() then
+                local other=rig(player)
+                if other then
+                    local distance=(other.Position-root.Position).Magnitude
+                    if distance<=best then chosen,best=player,distance end
                 end
             end
         end
+        return chosen
     end
-
-    return nil
-end
-
-local function getBoothPatrolTargets(model)
-    local anchorPart = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
-    if not anchorPart then
-        return {}
+    local function stop()
+        if moving and moving.Parent then moving:Move(Vector3.zero) end
+        moving=nil
     end
-
-    local boothCFrame, boothSize = model:GetBoundingBox()
-    local front = boothCFrame.LookVector
-    local right = boothCFrame.RightVector
-    local base = anchorPart.Position
-    local depth = math.max(boothSize.Z, 10)
-    local width = math.max(boothSize.X, 8)
-
-    return {
-        base + front * (depth / 2 + 6),
-        base + front * (depth / 2 + 8) + right * (width / 2 + 3),
-        base + front * (depth / 2 + 8) + right * -(width / 2 + 3),
-        base + front * (depth / 2 + 5),
-    }
-end
-
-local function getBoothReturnTarget(model)
-    local anchorPart = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
-    if not anchorPart then
-        return nil
-    end
-
-    local boothCFrame, boothSize = model:GetBoundingBox()
-    local front = boothCFrame.LookVector
-    local base = anchorPart.Position
-    local depth = math.max(boothSize.Z, 10)
-    return base - front * (depth / 2 + 6)
-end
-
-local PLAZA_AREA_MIN = Vector3.new(-25.709, 6.297, -40.785)
-local PLAZA_AREA_MAX = Vector3.new(82.860, 6.751, 66.287)
-
-local function clampTargetToPlazaArea(targetPos)
-    if typeof(targetPos) ~= "Vector3" then
-        return targetPos
-    end
-
-    return Vector3.new(
-        math.clamp(targetPos.X, PLAZA_AREA_MIN.X, PLAZA_AREA_MAX.X),
-        math.clamp(targetPos.Y, PLAZA_AREA_MIN.Y, PLAZA_AREA_MAX.Y),
-        math.clamp(targetPos.Z, PLAZA_AREA_MIN.Z, PLAZA_AREA_MAX.Z)
-    )
-end
-
-local function moveCharacterToWaypoint(targetPos, speedOverride)
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    if not hrp or not humanoid then
-        return false
-    end
-
-    targetPos = clampTargetToPlazaArea(targetPos)
-    local targetSpeed = tonumber(speedOverride) or 21
-    humanoid.WalkSpeed = targetSpeed
-    humanoid:MoveTo(targetPos)
-    task.wait(0.35)
-    return true
-end
-
-local function faceBooth(model)
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp or not model then
-        return
-    end
-
-    local boothCFrame = model:GetBoundingBox()
-    local boothLook = boothCFrame.LookVector
-    local lookVector = Vector3.new(boothLook.X, 0, boothLook.Z)
-    if lookVector.Magnitude <= 0 then
-        lookVector = Vector3.new(0, 0, -1)
-    end
-
-    hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + lookVector.Unit)
-end
-
-local function faceAwayFromBooth(model)
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp or not model then
-        return
-    end
-
-    local boothCFrame = model:GetBoundingBox()
-    local boothLook = boothCFrame.LookVector
-    local lookVector = Vector3.new(-boothLook.X, 0, -boothLook.Z)
-    if lookVector.Magnitude <= 0 then
-        lookVector = Vector3.new(0, 0, 1)
-    end
-
-    hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + lookVector.Unit)
-end
-
-local function quickLookAtPlayer(player)
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    if not hrp or not humanoid then
-        return
-    end
-
-    local playerChar = player and player.Character
-    local playerHRP = playerChar and playerChar:FindFirstChild("HumanoidRootPart")
-    if not playerHRP then
-        return
-    end
-
-    local targetLook = playerHRP.Position + Vector3.new(0, 1.2, 0)
-    local startPos = hrp.Position
-    hrp.CFrame = CFrame.lookAt(startPos, targetLook)
-end
-
-local function burstJumpAroundCrowd()
-    if danceTrack or SETTINGS.dance then
-        return
-    end
-
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    if not humanoid then
-        return
-    end
-
-    for _ = 1, 3 do
-        humanoid.Jump = true
-        task.wait(0.16)
-    end
-end
-
-local function isPositionInPlazaArea(pos)
-    if typeof(pos) ~= "Vector3" then
-        return false
-    end
-
-    return pos.X >= PLAZA_AREA_MIN.X
-        and pos.X <= PLAZA_AREA_MAX.X
-        and pos.Y >= PLAZA_AREA_MIN.Y
-        and pos.Y <= PLAZA_AREA_MAX.Y
-        and pos.Z >= PLAZA_AREA_MIN.Z
-        and pos.Z <= PLAZA_AREA_MAX.Z
-end
-
-local function getActivePlayers(maxDistance)
-    local active = {}
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then
-        return active
-    end
-
-    local limit = math.max(1, tonumber(maxDistance) or 40)
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and player.Character then
-            local playerHRP = player.Character:FindFirstChild("HumanoidRootPart")
-            if playerHRP then
-                local playerPos = playerHRP.Position
-                local dist = (playerPos - hrp.Position).Magnitude
-                if isPositionInPlazaArea(playerPos) and dist <= limit then
-                    table.insert(active, {
-                        player = player,
-                        position = playerPos,
-                        distance = dist,
-                    })
+    local function approach(id,root,hum,player)
+        local deadline=os.clock()+tuning.timeout
+        local goal,points,index,refresh=nil,nil,1,0
+        while id==generation and os.clock()<deadline and rig(LocalPlayer)==root do
+            local other=rig(player)
+            if not other or player.Parent~=Players then return false end
+            local delta=other.Position-root.Position
+            local flat=Vector3.new(delta.X,0,delta.Z)
+            if delta.Magnitude>tuning.radius+8 then return false end
+            if delta.Magnitude<=tuning.stopDistance+1 and math.abs(delta.Y)<4 then
+                local params=RaycastParams.new()
+                params.FilterType=Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances={root.Parent,other.Parent}
+                if not workspace:Raycast(root.Position,delta,params) then
+                    stop()
+                    if flat.Magnitude>0.1 then root.CFrame=CFrame.lookAt(root.Position,root.Position+flat) end
+                    walkStatus.Text="Greeting "..player.DisplayName
+                    local ok,played=pcall(function()
+                        local animate=root.Parent:FindFirstChild("Animate")
+                        local play=animate and animate:FindFirstChild("PlayEmote")
+                        if play and play:IsA("BindableFunction") then return play:Invoke("wave") end
+                        return hum:PlayEmote("wave")
+                    end)
+                    if ok and played then return true end
+                    if id==generation then walkStatus.Text="Reached player · Wave unavailable" end
+                    return true
                 end
             end
-        end
-    end
-
-    table.sort(active, function(a, b)
-        return a.distance < b.distance
-    end)
-
-    return active
-end
-
-local function getCrowdCenter(activePlayers)
-    if #activePlayers == 0 then
-        return nil
-    end
-
-    local total = Vector3.new(0, 0, 0)
-    for _, entry in ipairs(activePlayers) do
-        total += entry.position
-    end
-
-    return total / #activePlayers
-end
-
-local function startBoothPatrol()
-    if boothPatrolRunning then
-        return
-    end
-
-    boothPatrolRunning = true
-    boothPatrolThread = task.spawn(function()
-        local patrolIndex = 0
-        local crowdTriggered = false
-        local crowdTriggerAt = 0
-        local crowdFollowUntil = 0
-        local lookCooldown = 0
-        local jumpCooldown = 0
-        local cheerCooldown = 0
-        local lastLookedPlayer = nil
-        local crowdApproachTarget = nil
-        local lastMoveAt = os.clock()
-
-        while SETTINGS.autoWalkAndInteract do
-            local now = os.clock()
-            local activePlayers = getActivePlayers(40)
-            local crowdCount = #activePlayers
-            local nearestPlayer = crowdCount > 0 and activePlayers[1].player or nil
-            local booth = getOwnedBoothModel()
-
-            if crowdCount >= 4 then
-                if not crowdTriggered then
-                    crowdTriggered = true
-                    crowdTriggerAt = now
-                    crowdFollowUntil = now + 80
-                    lookCooldown = now + 1
-                    jumpCooldown = now + 6
-                    cheerCooldown = now + 15
-                    crowdApproachTarget = getCrowdCenter(activePlayers)
-                    performCrowdEmote("wave")
-                end
-
-                if now < crowdFollowUntil then
-                    local crowdTarget = crowdApproachTarget or getCrowdCenter(activePlayers)
-                    if crowdTarget then
-                        moveCharacterToWaypoint(crowdTarget, 24)
-                        lastMoveAt = now
-                    end
-
-                    if nearestPlayer and nearestPlayer ~= lastLookedPlayer and now >= lookCooldown then
-                        quickLookAtPlayer(nearestPlayer)
-                        lastLookedPlayer = nearestPlayer
-                        lookCooldown = now + math.random(12, 20)
-                    end
-
-                    if now >= jumpCooldown then
-                        burstJumpAroundCrowd()
-                        jumpCooldown = now + math.random(6, 10)
-                    end
-
-                    if now >= cheerCooldown then
-                        performCrowdEmote("cheer")
-                        cheerCooldown = now + math.random(25, 40)
-                    end
-                else
-                    if booth then
-                        local returnTarget = getBoothReturnTarget(booth)
-                        if returnTarget then
-                            moveCharacterToWaypoint(returnTarget, 24)
-                            faceAwayFromBooth(booth)
-                            lastMoveAt = now
-                        end
-                    end
-                    crowdTriggered = false
-                    crowdFollowUntil = 0
-                    crowdApproachTarget = nil
-                    lastLookedPlayer = nil
-                    cheerCooldown = 0
-                end
+            if not goal or (other.Position-goal).Magnitude>4 or os.clock()>=refresh then
+                goal=other.Position
+                local dest=goal-(flat.Magnitude>0.1 and flat.Unit or Vector3.xAxis)*tuning.stopDistance
+                local path=PathfindingService:CreatePath({AgentCanJump=true,WaypointSpacing=4})
+                path:ComputeAsync(root.Position,dest)
+                if id~=generation or rig(LocalPlayer)~=root or rig(player)~=other then return false end
+                if path.Status~=Enum.PathStatus.Success then return false end
+                points,index,refresh=path:GetWaypoints(),2,os.clock()+2
+            end
+            local point=points[index]
+            if not point then return false end
+            local diff=point.Position-root.Position
+            if Vector3.new(diff.X,0,diff.Z).Magnitude<1.7 then
+                index=index+1
             else
-                crowdTriggered = false
-                crowdFollowUntil = 0
-                crowdApproachTarget = nil
-                lastLookedPlayer = nil
-                cheerCooldown = 0
-
-                if nearestPlayer and nearestPlayer ~= lastLookedPlayer and math.random() < 0.2 and now >= lookCooldown then
-                    quickLookAtPlayer(nearestPlayer)
-                    lastLookedPlayer = nearestPlayer
-                    lookCooldown = now + math.random(12, 20)
-                end
-
-                if now - lastMoveAt >= 20 then
-                    if booth then
-                        local returnTarget = getBoothReturnTarget(booth)
-                        if returnTarget then
-                            moveCharacterToWaypoint(returnTarget, 24)
-                            faceAwayFromBooth(booth)
-                            lastMoveAt = now
-                        end
-                    end
+                if point.Action==Enum.PathWaypointAction.Jump then hum.Jump=true end
+                moving=hum
+                hum:MoveTo(point.Position)
+            end
+            task.wait(0.12)
+        end
+        return false
+    end
+    setWalking=function(enabled)
+        generation=generation+1
+        local id=generation
+        stop()
+        signTextFired=false
+        if not enabled then
+            walkStatus.Text="Approach nearby players and wave once per visit."
+            local tool=getSignToolFromBackpack()
+            local pack=LocalPlayer:FindFirstChild("Backpack")
+            if tool and tool.Parent==LocalPlayer.Character and pack then tool.Parent=pack end
+            return
+        end
+        task.spawn(function()
+            while id==generation and screen.Parent do
+                local root,hum=rig(LocalPlayer)
+                if claiming or not root then
+                    walkStatus.Text=claiming and "Waiting for booth setup…" or "Waiting for character…"
+                    task.wait(0.5)
                 else
-                    local patrolTargets = booth and getBoothPatrolTargets(booth) or {}
-                    if #patrolTargets > 0 then
-                        patrolIndex = patrolIndex % #patrolTargets + 1
-                        moveCharacterToWaypoint(patrolTargets[patrolIndex], 21)
-                        lastMoveAt = now
+                    if not signTextFired then pcall(fireSignTextUpdate) end
+                    local player=nearest(root)
+                    if player then
+                        walkStatus.Text="Walking to "..player.DisplayName
+                        local ok,reached=pcall(approach,id,root,hum,player)
+                        if id~=generation then return end
+                        stop()
+                        local success=ok and reached
+                        visited[player.UserId]=os.clock()+(success and tuning.revisit or tuning.retry)
+                        if not success then walkStatus.Text="Route interrupted · Looking again" end
+                        task.wait(success and tuning.pause or 0.5)
+                    else
+                        walkStatus.Text="Waiting for a new player within "..tuning.radius.." studs"
+                        task.wait(1)
                     end
                 end
             end
-
-            task.wait(1.0)
-        end
-
-        boothPatrolRunning = false
-        boothPatrolThread = nil
-    end)
-end
-
-local function cancelBoothPatrolStart()
-    if boothPatrolStartThread then
-        pcall(function()
-            task.cancel(boothPatrolStartThread)
         end)
-        boothPatrolStartThread = nil
     end
-end
-
-local function scheduleBoothPatrolStart(delaySeconds)
-    cancelBoothPatrolStart()
-    boothPatrolStartThread = task.spawn(function()
-        task.wait(math.max(0, tonumber(delaySeconds) or 20))
-        if SETTINGS.autoWalkAndInteract then
-            startBoothPatrol()
-        end
-        boothPatrolStartThread = nil
+    LocalPlayer.CharacterAdded:Connect(function()
+        if SETTINGS.autoWalkAndInteract then setWalking(true) end
     end)
+    screen.Destroying:Connect(function() generation=generation+1 stop() end)
+    if SETTINGS.autoWalkAndInteract then setWalking(true)
+    else walkStatus.Text="Approach nearby players and wave once per visit." end
 end
-
-local function stopBoothPatrol()
-    if boothPatrolThread then
-        pcall(function()
-            task.cancel(boothPatrolThread)
-        end)
-        boothPatrolThread = nil
-    end
-    boothPatrolRunning = false
-end
-
-local function bindSignEquipOnRespawn()
-    if not SETTINGS.autoWalkAndInteract then
-        return
-    end
-    local signTool = equipSignTool()
-    if signTool then
-        fireSignTextUpdate()
-        scheduleBoothPatrolStart(20)
-    end
-end
-
-LocalPlayer.CharacterAdded:Connect(function()
-    task.wait(0.25)
-    if SETTINGS.autoWalkAndInteract then
-        bindSignEquipOnRespawn()
-    end
-end)
-
-if SETTINGS.autoWalkAndInteract then
-    bindSignEquipOnRespawn()
-end
-
 -- Main tab: emote loop controls
 local danceTrack = nil
 local danceLoopThread = nil
 local function getSelectedEmoteData()
-    local selected = tostring(SETTINGS.selectedEmote or "Disabled")
+    local selected = tostring(SETTINGS.selectedEmote or EMOTE_OPTIONS[1].name)
     for _, option in ipairs(EMOTE_OPTIONS) do
         if option.name == selected then
             return option
@@ -2116,8 +1328,8 @@ local function addDanceControls()
         end
     end)
     local btnRow = new(frames.Main, "Frame", {Size = UDim2.new(0.95,0,0,40), BackgroundTransparency = 1})
-    local startDanceBtn = new(btnRow, "TextButton", {Text = "Start Dancing", Size = UDim2.new(0.48,0,1,0), Position = UDim2.new(0,0,0,0), BackgroundColor3 = Color3.fromRGB(74,74,74), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, AutoButtonColor = true})
-    local stopDanceBtn = new(btnRow, "TextButton", {Text = "Stop Dancing", Size = UDim2.new(0.48,0,1,0), Position = UDim2.new(0.52,0,0,0), BackgroundColor3 = Color3.fromRGB(74,74,74), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.Gotham, TextSize = 14, AutoButtonColor = true})
+    local startDanceBtn = new(btnRow, "TextButton", {Text = "Start Dancing", Size = UDim2.new(0.48,0,1,0), Position = UDim2.new(0,0,0,0), BackgroundColor3 = Color3.fromRGB(74,74,74), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.BuilderSans, TextSize = 14, AutoButtonColor = true})
+    local stopDanceBtn = new(btnRow, "TextButton", {Text = "Stop Dancing", Size = UDim2.new(0.48,0,1,0), Position = UDim2.new(0.52,0,0,0), BackgroundColor3 = Color3.fromRGB(74,74,74), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.BuilderSans, TextSize = 14, AutoButtonColor = true})
     pcall(function() new(startDanceBtn, "UICorner", {CornerRadius = UDim.new(0,6)}) end)
     pcall(function() new(stopDanceBtn, "UICorner", {CornerRadius = UDim.new(0,6)}) end)
     startDanceBtn.MouseButton1Click:Connect(function()
@@ -2128,7 +1340,7 @@ local function addDanceControls()
         stopDanceLoop()
         showNotification("Dance loop stopped")
     end)
-    if SETTINGS.dance and SETTINGS.selectedEmote and SETTINGS.selectedEmote ~= "Disabled" then
+    if SETTINGS.dance and SETTINGS.selectedEmote and SETTINGS.selectedEmote ~= EMOTE_OPTIONS[1].name then
         startDanceLoop()
     end
 end
@@ -2145,54 +1357,112 @@ local antiNonBusyToggle, _ = addToggle(frames.Server, "Anti non-busy servers", S
     pcall(saveSettings)
 end)
 
--- Webhook tab: UI execution test only
-addLabel(frames.Webhook, "Webhook Notifications")
-local webhookDesc = addLabel(frames.Webhook, "Enter a Discord webhook URL to test the UI execution notification.")
-webhookDesc.TextSize = 13
-webhookDesc.TextColor3 = Color3.fromRGB(180,180,180)
-webhookDesc.Size = UDim2.new(0.95,0,0,40)
-webhookDesc.TextYAlignment = Enum.TextYAlignment.Top
-local webhookBox = addTextBox(frames.Webhook, "Webhook URL", function(v)
-    SETTINGS.webhookUrl = normalizeWebhookUrl(v)
-    pcall(saveSettings)
-end)
-webhookBox.Text = SETTINGS.webhookUrl or ""
 
-local function getCurrentWebhookUrl()
-    if webhookBox then
-        return normalizeWebhookUrl(webhookBox.Text)
+do
+    local page=frames.Webhook
+    addLabel(page,"Discord notifications")
+    local hint=addLabel(page,"Paste a webhook URL to replace it. Saved in plain text on this device. Keep the settings file private.")
+    hint.TextSize,hint.TextColor3=14,muted
+    local status=addLabel(page,"")
+    status.TextSize,status.TextColor3=14,accent
+    local function valid(url)
+        return url:match("^https://discord%.com/api/webhooks/%d+/[%w_%.%-]+$") ~= nil
     end
-    return normalizeWebhookUrl(SETTINGS and SETTINGS.webhookUrl or "")
+    local function post(url,title,description)
+        if not valid(url) then return false,"Enter a valid Discord webhook URL" end
+        local ok,res=pcall(function()
+            local opts={Url=url,Method="POST",Headers={["Content-Type"]="application/json"},
+                Body=HttpService:JSONEncode({embeds={{title=title,description=description,color=13076929}}})}
+            if httprequest then return httprequest(opts) end
+            return HttpService:RequestAsync(opts)
+        end)
+        if not ok or type(res)~="table" then return false,"Request unavailable or blocked" end
+        local code=tonumber(res.StatusCode or res.status_code or res.statusCode or res.Status or res.status)
+        if not code then return false,"Missing HTTP status" end
+        if code==429 then return false,"Rate limited · Try again later" end
+        if code<200 or code>=300 then return false,"HTTP "..code end
+        return true,"Delivered · HTTP "..code
+    end
+    local function send(title,description)
+        local url=SETTINGS.webhookUrl
+        status.Text="Sending…"
+        task.spawn(function()
+            local ok,reason=post(url,title,description)
+            if url==SETTINGS.webhookUrl and screen.Parent then
+                status.Text=title.." · "..reason
+                if not ok then showNotification(reason) end
+            end
+        end)
+    end
+    local input
+    local function update(text)
+        local url=normalizeWebhookUrl(text)
+        input.Text=""
+        if url=="" then return end
+        if not valid(url) then
+            status.Text="Invalid URL · Saved destination unchanged"
+            return
+        end
+        SETTINGS.webhookUrl=url
+        status.Text=saveSettings() and "Webhook saved" or "Session only · Storage unavailable"
+    end
+    input=addTextBox(page,"Paste Discord webhook URL",update)
+    status.Text=valid(SETTINGS.webhookUrl) and "Webhook configured" or "No valid webhook configured"
+    addButton(page,"Send test notification",function()
+        if input.Text~="" then update(input.Text) end
+        if status.Text:match("^Invalid URL") then return end
+        send("Donate to Players","Test notification")
+    end)
+    addToggle(page,"Notify on join",SETTINGS.notifyJoin,function(b) SETTINGS.notifyJoin=b saveSettings() end)
+    addToggle(page,"Notify when Raised increases",SETTINGS.notifyRaised,function(b) SETTINGS.notifyRaised=b saveSettings() end)
+    addButton(page,"Clear webhook",function()
+        SETTINGS.webhookUrl=""
+        input.Text=""
+        status.Text=saveSettings() and "Webhook removed" or "Cleared in memory only · Check storage"
+    end)
+    if SETTINGS.notifyJoin and valid(SETTINGS.webhookUrl) then
+        send("Donate to Players","Joined place "..game.PlaceId.." · "..#Players:GetPlayers().." players")
+    end
+    local watched,connection,previous
+    local function sample()
+        local raw=tostring(watched.Value):gsub("[,%s]",""):gsub("^R%$","")
+        local n=tonumber(raw)
+        if not n then previous=nil return end
+        local before=previous
+        previous=n
+        if before and n>before then
+            increaseSpin(n-before)
+            if SETTINGS.notifyRaised and valid(SETTINGS.webhookUrl) then
+                send("Raised increased","+"..(n-before).." · Total "..n)
+            end
+        end
+    end
+    task.spawn(function()
+        while screen.Parent do
+            local folder=LocalPlayer:FindFirstChild("leaderstats")
+            local stat=folder and folder:FindFirstChild(Config.raisedStat)
+            if stat~=watched then
+                if connection then connection:Disconnect() connection=nil end
+                watched,previous=stat,nil
+                if stat and (stat:IsA("IntValue") or stat:IsA("NumberValue") or stat:IsA("StringValue")) then
+                    sample()
+                    connection=stat:GetPropertyChangedSignal("Value"):Connect(sample)
+                end
+            end
+            task.wait(1)
+        end
+        if connection then connection:Disconnect() end
+    end)
 end
-
-GLOBAL_ENV.DonateToPlayers_GetCurrentWebhookUrl = getCurrentWebhookUrl
-
-local sendWebhookTestBtn = addButton(frames.Webhook, "Send UI Execution Test", function()
-    local webhookUrl = getCurrentWebhookUrl()
-    SETTINGS.webhookUrl = webhookUrl
-    pcall(saveSettings)
-    if webhookUrl == "" then
-        showNotification("Webhook URL is empty")
-        return
-    end
-    local ok, err = notifyScriptExecution()
-    showNotification(ok and "UI execution webhook sent" or ("Webhook failed: " .. tostring(err)))
-end)
-local clearWebhookBtn = addButton(frames.Webhook, "Clear Webhook", function()
-    SETTINGS.webhookUrl = ""
-    webhookBox.Text = ""
-    pcall(saveSettings)
-    showNotification("Webhook cleared")
-end)
-
 -- Server tab: Server stay and immediate hop button
 
 addLabel(frames.Server, "Server stay (e.g. 20s, 20m)")
-local stayBox = addTextBox(frames.Server, tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or "5m"), function(v)
+local stayBox
+stayBox = addTextBox(frames.Server, tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or Config.defaults.serverStayDuration), function(v)
     local raw = tostring(v or "")
     raw = string.gsub(raw, "%s+", "")
     if raw == "" then
-        raw = SETTINGS.serverStayDuration or "5m"
+        raw = SETTINGS.serverStayDuration or Config.defaults.serverStayDuration
     end
     local parsedSeconds = parseServerStayDuration(raw)
     if parsedSeconds then
@@ -2202,12 +1472,13 @@ local stayBox = addTextBox(frames.Server, tostring(SETTINGS.serverStayDuration o
         pcall(saveSettings)
         showNotification("Next server hop in " .. formatDurationSeconds(parsedSeconds))
     end
-    stayBox.Text = tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or "5m")
+    stayBox.Text = tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or Config.defaults.serverStayDuration)
 end)
-stayBox.Text = tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or "5m")
+stayBox.Text = tostring(SETTINGS.serverStayDuration or SETTINGS.serverStayMinutes or Config.defaults.serverStayDuration)
 
 addLabel(frames.Server, "Preferred players or range (0 = any)")
-local prefBox = addTextBox(frames.Server, tostring(SETTINGS.serverPreferredPlayers), function(v)
+local prefBox
+prefBox = addTextBox(frames.Server, tostring(SETTINGS.serverPreferredPlayers), function(v)
     local sanitized = tostring(v or "")
     sanitized = string.gsub(sanitized, "%s+", "")
     if sanitized == "" then
@@ -2444,13 +1715,11 @@ function serverHopNow(immediate)
                         local minPlayers = shouldUseAntiNonBusyServers() and SERVER_HOP_MIN_PLAYERS or 0
                         local prefRange = parsePreferredPlayerTarget(SETTINGS.serverPreferredPlayers)
                         for _, v in ipairs(body.data) do
-                            if type(v) == "table" and v.id then
-                                if isCurrentServerId(v.id) then
-                                    continue
-                                end
+                            if type(v) == "table" and v.id and not isCurrentServerId(v.id) then
+
                                 local playing = tonumber(v.playing) or 0
                                 local maxP = tonumber(v.maxPlayers) or 0
-                                local notFull = (maxP > 0) and (playing < maxP) or true
+                                local notFull = maxP <= 0 or playing < maxP
                                 local candidate = { id = v.id, playing = playing, maxPlayers = maxP }
                                 if notFull then
                                     table.insert(allCandidates, candidate)
@@ -2630,15 +1899,14 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
--- Make UI scale-friendly on resize
-local function onResize()
-    local screenSize = workspace.CurrentCamera.ViewportSize
-    if screenSize.X < 700 then
-        window.Size = UDim2.new(0.96, 0, 0.9, 0)
-    else
-        window.Size = UDim2.new(0.36, 0, 0.56, 0)
-    end
-end
-RunService.Heartbeat:Connect(onResize)
-onResize()
 
+local function onResize()
+    local size=screen.AbsoluteSize
+    window.Size=UDim2.fromOffset(math.min(Config.window.width,math.max(1,size.X-20)),math.min(Config.window.height,math.max(1,size.Y-24)))
+    window.Position=UDim2.fromScale(0.5,0.5)
+end
+screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(onResize)
+onResize()
+UserInputService.InputBegan:Connect(function(input,processed)
+    if not processed and input.KeyCode==Enum.KeyCode.RightShift then window.Visible=not window.Visible end
+end)
